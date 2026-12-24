@@ -28,9 +28,11 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -53,7 +55,11 @@ import com.henriquesebastiao.downtify.core.designsystem.theme.DowntifyTheme
 import com.henriquesebastiao.downtify.core.designsystem.theme.ListStyle
 import com.henriquesebastiao.downtify.core.designsystem.theme.Spacing
 import com.henriquesebastiao.downtify.core.model.SyncedSong
+import com.henriquesebastiao.downtify.core.model.VolumeScale
 import com.henriquesebastiao.downtify.ui.common.plusBottomBars
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.filterNotNull
 
 /** Everything the devices screen can ask for. */
 data class DevicesActions(
@@ -254,22 +260,50 @@ private fun ChoiceButton(label: String, selected: Boolean, onClick: () -> Unit) 
 private fun songLine(song: SyncedSong): String = listOf(song.title, song.artist).filter { it.isNotBlank() }
     .joinToString(" · ")
 
-/** A volume slider that follows the finger and sends its level once, when it is let go. */
+/**
+ * A volume slider, even in decibels ([VolumeScale]). It follows the finger and sends its level while it moves, at
+ * most every [VOLUME_SEND_MS], then once more when it is let go. What was picked stands until the device reports
+ * it, or for [VOLUME_HOLD_MS]: a late report of an earlier level must not pull the thumb back.
+ */
 @Composable
-private fun VolumeRow(level: Float, onCommit: (Float) -> Unit) {
-    var dragged by remember(level) { mutableFloatStateOf(level) }
+private fun VolumeRow(level: Float, onLevel: (Float) -> Unit) {
+    var picked by remember { mutableStateOf<Float?>(null) }
+    var dragging by remember { mutableStateOf(false) }
+    val send by rememberUpdatedState(onLevel)
+    LaunchedEffect(dragging) {
+        if (!dragging) return@LaunchedEffect
+        snapshotFlow { picked }.filterNotNull().conflate().collect {
+            send(VolumeScale.gain(it))
+            delay(VOLUME_SEND_MS)
+        }
+    }
+    LaunchedEffect(level, dragging) {
+        val position = picked
+        if (dragging || position == null) return@LaunchedEffect
+        if (!VolumeScale.settled(position, level)) delay(VOLUME_HOLD_MS)
+        picked = null
+    }
     val label = stringResource(R.string.devices_volume)
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Spacing.md)) {
         Text(label, style = MaterialTheme.typography.labelLarge)
         Slider(
-            value = dragged,
-            onValueChange = { dragged = it },
-            onValueChangeFinished = { onCommit(dragged) },
+            value = picked ?: VolumeScale.position(level),
+            onValueChange = {
+                picked = it
+                dragging = true
+            },
+            onValueChangeFinished = {
+                dragging = false
+                picked?.let { send(VolumeScale.gain(it)) }
+            },
             valueRange = 0f..1f,
             modifier = Modifier.weight(1f).semantics { contentDescription = label },
         )
     }
 }
+
+private const val VOLUME_SEND_MS = 150L
+private const val VOLUME_HOLD_MS = 3_000L
 
 private val previewSong = SyncedSong("t1", "a.flac", "Midnight City", "M83", "Hurry Up, We're Dreaming", 243.0)
 

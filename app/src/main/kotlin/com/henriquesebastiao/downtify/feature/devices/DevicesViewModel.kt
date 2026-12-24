@@ -20,6 +20,8 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /** The devices screen: the account's other players, their remote control, and the synchronized group. */
 @HiltViewModel
@@ -28,6 +30,7 @@ class DevicesViewModel @Inject constructor(
     private val player: PlayerController,
     engine: SyncEngine,
 ) : ViewModel() {
+    private val volumeOrders = Mutex()
     private val loaded = MutableStateFlow(false)
     private val failed = MutableStateFlow(false)
 
@@ -88,7 +91,11 @@ class DevicesViewModel @Inject constructor(
     fun playOnAll() = launch { devices.setOutput(null) }
     fun leaveGroup() = withSelf { devices.leave(it) }
 
-    fun setVolume(id: String, level: Float) = launch { devices.command(id, RemoteAction.Volume, level = level) }
+    /** One order at a time, in the order they were given: a drag sends several, and the last must win. */
+    fun setVolume(id: String, level: Float) = launch {
+        volumeOrders.withLock { devices.command(id, RemoteAction.Volume, level = level) }
+    }
+
     fun togglePlay(id: String, playing: Boolean) =
         launch { devices.command(id, if (playing) RemoteAction.Pause else RemoteAction.Play) }
     fun next(id: String) = launch { devices.command(id, RemoteAction.Next) }

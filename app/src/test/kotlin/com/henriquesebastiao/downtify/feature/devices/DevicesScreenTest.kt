@@ -1,5 +1,7 @@
 package com.henriquesebastiao.downtify.feature.devices
 
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
@@ -8,6 +10,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.henriquesebastiao.downtify.core.designsystem.theme.DowntifyTheme
 import com.henriquesebastiao.downtify.core.model.SyncedSong
@@ -76,6 +79,21 @@ class DevicesScreenTest {
         assertEquals(listOf("continue a:1", "toggle a:1 true", "next a:1", "previous a:1"), calls)
         // The second device has nothing to continue.
         assertEquals(1, compose.onAllNodesWithText("Continue here").fetchSemanticsNodes().size)
+    }
+
+    @Test
+    fun theVolumeSliderIsEvenInDecibels() {
+        val levels = mutableListOf<Float>()
+        show(
+            DevicesUiState(loaded = true, thisVolume = 0.1f),
+            DevicesActions(onThisVolume = { levels += it }),
+        )
+        val slider = compose.onNodeWithContentDescription("Volume")
+        // A gain of 0.1 (-20 dB) is the middle of the bar.
+        val shown = slider.fetchSemanticsNode().config[SemanticsProperties.ProgressBarRangeInfo].current
+        assertEquals(0.5f, shown, 0.001f)
+        slider.performSemanticsAction(SemanticsActions.SetProgress) { it(0.75f) }
+        compose.runOnIdle { assertEquals(0.316f, levels.last(), 0.001f) }
     }
 
     @Test
